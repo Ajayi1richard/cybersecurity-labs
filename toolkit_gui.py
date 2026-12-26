@@ -1,53 +1,22 @@
 #!/usr/bin/env python3
-"""Modern Cybersecurity Toolkit GUI for HeaderGuard, SecretSniff and FileWatch."""
+"""One window for HeaderGuard, SecretSniff and FileWatch."""
 import contextlib
 import io
 import os
 import sys
 import threading
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, scrolledtext, ttk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-for tool in ("headerguard", "secretsniff", "filewatch"):
+for tool in ("headerguard", "secretsniff", "filewatch", "loghunter", "vulnscan"):
     sys.path.insert(0, os.path.join(HERE, tool))
 
 import filewatch
 import headerguard
+import loghunter
 import secretsniff
-
-THEMES = {
-    "dark": {
-        "bg": "#0F172A",           # Slate 900
-        "surface": "#1E293B",      # Slate 800
-        "surface_alt": "#334155",  # Slate 700
-        "border": "#334155",
-        "text": "#F8FAFC",         # Slate 50
-        "text_muted": "#94A3B8",   # Slate 400
-        "accent": "#38BDF8",       # Sky 400
-        "accent_hover": "#0EA5E9", # Sky 500
-        "accent_text": "#0F172A",
-        "console_bg": "#0B1120",
-        "console_fg": "#E2E8F0",
-        "entry_bg": "#0F172A",
-        "success": "#34D399",
-    },
-    "light": {
-        "bg": "#F1F5F9",           # Slate 100
-        "surface": "#FFFFFF",      # White
-        "surface_alt": "#E2E8F0",  # Slate 200
-        "border": "#CBD5E1",       # Slate 300
-        "text": "#0F172A",         # Slate 900
-        "text_muted": "#64748B",   # Slate 500
-        "accent": "#0284C7",       # Sky 600
-        "accent_hover": "#0369A1", # Sky 700
-        "accent_text": "#FFFFFF",
-        "console_bg": "#F8FAFC",
-        "console_fg": "#0F172A",
-        "entry_bg": "#FFFFFF",
-        "success": "#059669",
-    },
-}
+import vulnscan
 
 
 def run_tool(func, args):
@@ -63,323 +32,172 @@ def run_tool(func, args):
     return buffer.getvalue()
 
 
+THEMES = {
+    "dark": dict(bg="#0f1117", side="#161922", card="#1c202b", field="#11141c", text="#e8eaf0",
+                 muted="#8b93a7", accent="#6366f1", hover="#4f52d9", high="#f87171",
+                 medium="#fbbf24", low="#60a5fa", good="#34d399"),
+    "light": dict(bg="#f4f5f9", side="#ffffff", card="#ffffff", field="#eef0f6", text="#1b1f2a",
+                  muted="#667085", accent="#4f46e5", hover="#4338ca", high="#dc2626",
+                  medium="#b45309", low="#2563eb", good="#047857"),
+}
+FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+MONO = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Cybersecurity Toolkit")
-        self.geometry("860x600")
-        self.minsize(700, 480)
+        self.geometry("960x620")
+        self.minsize(760, 480)
+        self.theme = "dark"
+        self.styled = []  # (widget, {option: theme colour name})
+        self.buttons, self.pages, self.nav = [], {}, {}
 
-        self.theme_name = "dark"
-        self.buttons = []
-        self.style = ttk.Style(self)
-        self.style.theme_use("clam")
+        side = self.style(tk.Frame(self, width=200), bg="side")
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        self.label(side, "🛡  CyberKit", 17, "text", "side", bold=True).pack(anchor="w", padx=18, pady=(22, 24))
+        self.toggle = self.flat(side, "", self.switch_theme, "field", "text")
+        self.toggle.pack(side="bottom", fill="x", padx=14, pady=18)
 
-        # Main container
-        self.container = ttk.Frame(self, style="App.TFrame", padding=(20, 16, 20, 12))
-        self.container.pack(fill="both", expand=True)
+        main = self.style(tk.Frame(self), bg="bg")
+        main.pack(side="left", fill="both", expand=True)
+        self.holder = self.style(tk.Frame(main), bg="bg")
+        self.holder.pack(fill="x", padx=24, pady=(22, 12))
 
-        self._build_header()
-        self._build_tabs()
-        self._build_console()
-        self._build_statusbar()
+        card, self.site = self.page(side, "HeaderGuard", "Check a website's security headers and TLS", "Website", "github.com")
+        self.action(card, "Scan website", lambda: self.run(headerguard.main, ["--", self.site.get().strip()]))
 
-        self.apply_theme("dark")
+        card, self.code = self.page(side, "SecretSniff", "Find passwords and keys left in code", "Folder", "", True)
+        self.action(card, "Scan folder", lambda: self.folder_run(self.code, secretsniff.main, lambda d: ["--", d]))
 
-    def _build_header(self):
-        header = ttk.Frame(self.container, style="App.TFrame")
-        header.pack(fill="x", pady=(0, 14))
+        card, self.watched = self.page(side, "FileWatch", "Detect added, changed and deleted files", "Folder", "", True)
+        for label, command in (("Save baseline", "init"), ("Check changes", "check")):
+            self.action(card, label, lambda c=command: self.folder_run(
+                self.watched, filewatch.main,
+                lambda d: [c, "--baseline", d.rstrip("/\\") + ".baseline.json", "--", d]))
 
-        left = ttk.Frame(header, style="App.TFrame")
-        left.pack(side="left")
+        card, self.log = self.page(side, "LogHunter", "Detect attacks in SSH and web logs", "Log file",
+                                   os.path.join(HERE, "loghunter", "samples", "sample.log"), "file")
+        self.action(card, "Analyze log", lambda: self.run(loghunter.main, ["--", self.log.get().strip()]))
 
-        ttk.Label(left, text="Cybersecurity Toolkit", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            left,
-            text="HeaderGuard  •  SecretSniff  •  FileWatch",
-            style="Subtitle.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
+        card, self.deps = self.page(side, "VulnScan", "Find known vulnerabilities in dependencies",
+                                    "requirements.txt or package-lock.json",
+                                    os.path.join(HERE, "vulnscan", "samples", "requirements.txt"), "file")
+        self.action(card, "Scan dependencies", lambda: self.run(vulnscan.main, ["--", self.deps.get().strip()]))
 
-        self.theme_btn = ttk.Button(
-            header,
-            text="Light Mode",
-            style="Ghost.TButton",
-            command=self.toggle_theme,
-            cursor="hand2",
-        )
-        self.theme_btn.pack(side="right", pady=4)
+        self.label(main, "Results", 11, "muted", "bg", bold=True).pack(anchor="w", padx=24)
+        box = self.style(tk.Frame(main), bg="card")
+        box.pack(fill="both", expand=True, padx=24, pady=(6, 22))
+        self.output = self.style(tk.Text(box, font=(MONO, 10), relief="flat", bd=0, padx=16, pady=14,
+                                         wrap="word", highlightthickness=0, state="disabled"),
+                                 bg="card", fg="text")
+        self.output.pack(fill="both", expand=True)
 
-    def _build_tabs(self):
-        self.tabs = ttk.Notebook(self.container, style="Modern.TNotebook")
-        self.tabs.pack(fill="x", pady=(0, 14))
+        self.open_page("HeaderGuard")
+        self.apply_theme()
+        self.show("Pick a tool and run a scan.")
 
-        # HeaderGuard tab
-        web = self._add_tab("HeaderGuard", "Inspect HTTP security headers for a website.")
-        self.site = self._field(web, "Website", "github.com")
-        self._action_button(
-            web,
-            "Scan",
-            lambda: self.run(headerguard.main, ["--", self.site.get().strip()]),
-            primary=True,
-        )
+    def style(self, widget, **roles):
+        self.styled.append((widget, roles))
+        return widget
 
-        # SecretSniff tab
-        secrets = self._add_tab("SecretSniff", "Scan a local folder for exposed secrets and keys.")
-        self.code = self._field(secrets, "Folder", "", browse=True)
-        self._action_button(
-            secrets,
-            "Scan",
-            lambda: self.folder_run(self.code, secretsniff.main, lambda d: ["--", d]),
-            primary=True,
-        )
+    def label(self, parent, text, size, fg, bg, bold=False):
+        font = (FONT, size, "bold" if bold else "normal")
+        return self.style(tk.Label(parent, text=text, font=font), fg=fg, bg=bg)
 
-        # FileWatch tab
-        watch = self._add_tab("FileWatch", "Create a file integrity baseline or check for changes.")
-        self.watched = self._field(watch, "Folder", "", browse=True)
-        for label, command, is_primary in (
-            ("Save baseline", "init", False),
-            ("Check changes", "check", True),
-        ):
-            self._action_button(
-                watch,
-                label,
-                lambda c=command: self.folder_run(
-                    self.watched,
-                    filewatch.main,
-                    lambda d: [c, "--baseline", d.rstrip("/\\") + ".baseline.json", "--", d],
-                ),
-                primary=is_primary,
-            )
+    def flat(self, parent, text, command, bg, fg):
+        b = tk.Button(parent, text=text, command=command, font=(FONT, 10, "bold"),
+                      relief="flat", bd=0, padx=16, pady=8, cursor="hand2", highlightthickness=0)
+        return self.style(b, bg=bg, fg=fg, activebackground="hover" if bg == "accent" else bg,
+                          activeforeground=fg)
 
-    def _add_tab(self, title, description):
-        card = ttk.Frame(self.tabs, style="Card.TFrame", padding=(16, 14))
-        self.tabs.add(card, text=f"  {title}  ")
-
-        ttk.Label(card, text=description, style="CardSub.TLabel").pack(anchor="w", pady=(0, 10))
-        row = ttk.Frame(card, style="Card.TFrame")
-        row.pack(fill="x")
-        return row
-
-    def _field(self, frame, label, default, browse=False):
-        ttk.Label(frame, text=label, style="Card.TLabel").pack(side="left", padx=(0, 10))
+    def page(self, side, name, subtitle, field, default, browse=False):
+        self.nav[name] = self.flat(side, name, lambda: self.open_page(name), "side", "muted")
+        self.nav[name].configure(anchor="w")
+        self.nav[name].pack(fill="x", padx=14, pady=3)
+        page = self.pages[name] = self.style(tk.Frame(self.holder), bg="bg")
+        self.label(page, name, 20, "text", "bg", bold=True).pack(anchor="w")
+        self.label(page, subtitle, 10, "muted", "bg").pack(anchor="w", pady=(0, 14))
+        card = self.style(tk.Frame(page, padx=16, pady=14), bg="card")
+        card.pack(fill="x")
+        self.label(card, field, 9, "muted", "card").pack(anchor="w")
+        row = self.style(tk.Frame(card), bg="card")
+        row.pack(fill="x", pady=(4, 12))
         value = tk.StringVar(value=default)
-        entry = ttk.Entry(frame, textvariable=value, style="Modern.TEntry")
-        entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=5)
+        entry = self.style(tk.Entry(row, textvariable=value, font=(FONT, 11), relief="flat",
+                                    highlightthickness=1),
+                           bg="field", fg="text", insertbackground="text",
+                           highlightbackground="field", highlightcolor="accent")
+        entry.pack(side="left", fill="x", expand=True, ipady=7)
         if browse:
-            btn = ttk.Button(
-                frame,
-                text="Browse...",
-                style="Secondary.TButton",
-                command=lambda: value.set(filedialog.askdirectory() or value.get()),
-                cursor="hand2",
-            )
-            btn.pack(side="left", padx=(0, 8))
-        return value
+            self.flat(row, "Browse", lambda: value.set((filedialog.askopenfilename() if browse == "file" else filedialog.askdirectory()) or value.get()),
+                      "field", "text").pack(side="left", padx=(8, 0))
+        return card, value
 
-    def _action_button(self, frame, label, action, primary=False):
-        style = "Accent.TButton" if primary else "Secondary.TButton"
-        b = ttk.Button(frame, text=label, style=style, command=action, cursor="hand2")
-        b.pack(side="left", padx=(4, 0))
+    def action(self, card, text, command):
+        b = self.flat(card, text, command, "accent", "text")
+        self.styled[-1] = (b, dict(bg="accent", activebackground="hover"))
+        b.configure(fg="white", activeforeground="white", disabledforeground="#c7c9f5")
+        b.pack(side="left", padx=(0, 8))
         self.buttons.append(b)
-        return b
 
-    def _build_console(self):
-        console_header = ttk.Frame(self.container, style="App.TFrame")
-        console_header.pack(fill="x", pady=(0, 6))
+    def open_page(self, name):
+        for page in self.pages.values():
+            page.pack_forget()
+        self.pages[name].pack(fill="x")
+        self.current = name
+        self.paint_nav()
 
-        ttk.Label(console_header, text="OUTPUT CONSOLE", style="Section.TLabel").pack(side="left")
+    def paint_nav(self):
+        c = THEMES[self.theme]
+        for name, b in self.nav.items():
+            on = name == self.current
+            bg = c["accent"] if on else c["side"]
+            fg = "white" if on else c["muted"]
+            b.configure(bg=bg, fg=fg, activebackground=bg, activeforeground=fg)
 
-        ttk.Button(
-            console_header,
-            text="Clear",
-            style="Mini.TButton",
-            command=lambda: self.show(""),
-            cursor="hand2",
-        ).pack(side="right", padx=(6, 0))
-        ttk.Button(
-            console_header,
-            text="Copy",
-            style="Mini.TButton",
-            command=self.copy_output,
-            cursor="hand2",
-        ).pack(side="right")
+    def switch_theme(self):
+        self.theme = "light" if self.theme == "dark" else "dark"
+        self.apply_theme()
 
-        self.console_border = tk.Frame(self.container, bd=1, relief="flat", highlightthickness=1)
-        self.console_border.pack(fill="both", expand=True)
-
-        self.scrollbar = ttk.Scrollbar(
-            self.console_border, orient="vertical", style="Modern.Vertical.TScrollbar"
-        )
-        self.output = tk.Text(
-            self.console_border,
-            font=("Consolas", 10),
-            state="disabled",
-            wrap="word",
-            borderwidth=0,
-            highlightthickness=0,
-            padx=12,
-            pady=10,
-            yscrollcommand=self.scrollbar.set,
-        )
-        self.scrollbar.config(command=self.output.yview)
-
-        self.scrollbar.pack(side="right", fill="y")
-        self.output.pack(side="left", fill="both", expand=True)
-
-    def _build_statusbar(self):
-        bar = ttk.Frame(self.container, style="App.TFrame")
-        bar.pack(fill="x", pady=(8, 0))
-        self.status_var = tk.StringVar(value="Ready")
-        ttk.Label(bar, textvariable=self.status_var, style="Subtitle.TLabel").pack(side="left")
-
-    def toggle_theme(self):
-        next_theme = "light" if self.theme_name == "dark" else "dark"
-        self.apply_theme(next_theme)
-
-    def apply_theme(self, name):
-        self.theme_name = name
-        t = THEMES[name]
-        s = self.style
-
-        self.configure(bg=t["bg"])
-        self.theme_btn.configure(text="Light Mode" if name == "dark" else "Dark Mode")
-
-        # Frames
-        s.configure("App.TFrame", background=t["bg"])
-        s.configure("Card.TFrame", background=t["surface"])
-
-        # Labels
-        s.configure("Title.TLabel", background=t["bg"], foreground=t["text"], font=("Segoe UI", 16, "bold"))
-        s.configure("Subtitle.TLabel", background=t["bg"], foreground=t["text_muted"], font=("Segoe UI", 9))
-        s.configure("Section.TLabel", background=t["bg"], foreground=t["text_muted"], font=("Segoe UI", 8, "bold"))
-        s.configure("Card.TLabel", background=t["surface"], foreground=t["text"], font=("Segoe UI", 10))
-        s.configure("CardSub.TLabel", background=t["surface"], foreground=t["text_muted"], font=("Segoe UI", 9))
-
-        # Notebook (tabs)
-        s.configure("Modern.TNotebook", background=t["bg"], borderwidth=0, tabmargins=(0, 0, 0, 0))
-        s.configure(
-            "Modern.TNotebook.Tab",
-            background=t["surface_alt"],
-            foreground=t["text_muted"],
-            padding=(12, 7),
-            borderwidth=0,
-            font=("Segoe UI", 9, "bold"),
-        )
-        s.map(
-            "Modern.TNotebook.Tab",
-            background=[("selected", t["surface"]), ("active", t["surface"])],
-            foreground=[("selected", t["accent"]), ("active", t["text"])],
-        )
-
-        # Entry
-        s.configure(
-            "Modern.TEntry",
-            fieldbackground=t["entry_bg"],
-            foreground=t["text"],
-            insertcolor=t["text"],
-            bordercolor=t["border"],
-            lightcolor=t["border"],
-            darkcolor=t["border"],
-            padding=(8, 4),
-        )
-        s.map("Modern.TEntry", bordercolor=[("focus", t["accent"])])
-
-        # Buttons
-        s.configure(
-            "Accent.TButton",
-            background=t["accent"],
-            foreground=t["accent_text"],
-            borderwidth=0,
-            padding=(16, 7),
-            font=("Segoe UI", 9, "bold"),
-        )
-        s.map(
-            "Accent.TButton",
-            background=[("active", t["accent_hover"]), ("disabled", t["surface_alt"])],
-            foreground=[("disabled", t["text_muted"])],
-        )
-
-        s.configure(
-            "Secondary.TButton",
-            background=t["surface_alt"],
-            foreground=t["text"],
-            borderwidth=0,
-            padding=(12, 7),
-            font=("Segoe UI", 9),
-        )
-        s.map(
-            "Secondary.TButton",
-            background=[("active", t["border"]), ("disabled", t["surface_alt"])],
-            foreground=[("disabled", t["text_muted"])],
-        )
-
-        s.configure(
-            "Ghost.TButton",
-            background=t["surface"],
-            foreground=t["text"],
-            borderwidth=1,
-            bordercolor=t["border"],
-            padding=(12, 6),
-            font=("Segoe UI", 9),
-        )
-        s.map("Ghost.TButton", background=[("active", t["surface_alt"])])
-
-        s.configure(
-            "Mini.TButton",
-            background=t["surface"],
-            foreground=t["text_muted"],
-            borderwidth=0,
-            padding=(8, 3),
-            font=("Segoe UI", 8),
-        )
-        s.map("Mini.TButton", background=[("active", t["surface_alt"])], foreground=[("active", t["text"])])
-
-        # Scrollbar
-        s.configure(
-            "Modern.Vertical.TScrollbar",
-            background=t["surface_alt"],
-            troughcolor=t["console_bg"],
-            bordercolor=t["console_bg"],
-            arrowcolor=t["text_muted"],
-            relief="flat",
-        )
-
-        # Console widget
-        self.console_border.configure(highlightbackground=t["border"], highlightcolor=t["accent"], bg=t["console_bg"])
-        self.output.configure(
-            bg=t["console_bg"],
-            fg=t["console_fg"],
-            insertbackground=t["text"],
-            selectbackground=t["accent"],
-            selectforeground=t["accent_text"],
-        )
-
-    def copy_output(self):
-        text = self.output.get("1.0", "end-1c")
-        if text:
-            self.clipboard_clear()
-            self.clipboard_append(text)
-            self.status_var.set("Output copied to clipboard.")
+    def apply_theme(self):
+        c = THEMES[self.theme]
+        for widget, roles in self.styled:
+            widget.configure(**{option: c[role] for option, role in roles.items()})
+        for tag in ("high", "medium", "low", "good"):
+            self.output.tag_configure(tag, foreground=c[tag])
+        self.toggle.configure(text="☀  Light mode" if self.theme == "dark" else "🌙  Dark mode")
+        self.paint_nav()
 
     def show(self, text):
         self.output.configure(state="normal")
         self.output.delete("1.0", "end")
-        self.output.insert("end", text)
+        for line in text.strip().splitlines():
+            tag = ""
+            if "[CRITICAL]" in line or "[HIGH]" in line or line.startswith(("DELETED", "error")):
+                tag = "high"
+            elif "[MEDIUM]" in line or "[MODERATE]" in line or line.startswith("CHANGED"):
+                tag = "medium"
+            elif "[LOW]" in line or line.startswith("ADDED"):
+                tag = "low"
+            elif line.startswith(("Grade A", "Grade B", "0 ", "Saved")):
+                tag = "good"
+            self.output.insert("end", line + "\n", tag)
         self.output.configure(state="disabled")
 
     def folder_run(self, value, func, make_args):
         folder = value.get().strip()
         if not os.path.isdir(folder):
             self.show("Choose a folder first.")
-            self.status_var.set("No folder selected.")
             return
         self.run(func, make_args(os.path.abspath(folder)))
 
     def run(self, func, args):
         # A worker thread keeps the window responsive during slow scans.
         for b in self.buttons:
-            b.state(["disabled"])
-        self.status_var.set("Running scan...")
+            b.configure(state="disabled")
         self.show("Working...")
         result = []
         worker = threading.Thread(target=lambda: result.append(run_tool(func, args)), daemon=True)
@@ -390,10 +208,8 @@ class App(tk.Tk):
                 self.after(100, poll)
                 return
             self.show(result[0] if result else "Scan failed.")
-            self.status_var.set("Ready")
             for b in self.buttons:
-                b.state(["!disabled"])
-
+                b.configure(state="normal")
         poll()
 
 
