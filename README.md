@@ -42,5 +42,6 @@ Only scan systems, files and logs that you own or have written permission to tes
 **Goal:** build strong practical cybersecurity skills and document my growth publicly.
 
 ## Author
+<img width="1187" height="765" alt="image" src="https://github.com/user-attachments/assets/9b56414b-17dc-4baf-8af0-f2e633ced291" />
 
 Ajayi Richard O. ([@Ajayi1richard](https://github.com/Ajayi1richard))
