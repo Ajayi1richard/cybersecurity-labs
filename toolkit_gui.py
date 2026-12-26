@@ -6,15 +6,16 @@ import os
 import sys
 import threading
 import tkinter as tk
-from tkinter import filedialog, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-for tool in ("headerguard", "secretsniff", "filewatch", "loghunter", "vulnscan"):
+for tool in ("headerguard", "secretsniff", "filewatch", "loghunter", "vulnscan", "reconkit"):
     sys.path.insert(0, os.path.join(HERE, tool))
 
 import filewatch
 import headerguard
 import loghunter
+import reconkit
 import secretsniff
 import vulnscan
 
@@ -86,6 +87,11 @@ class App(tk.Tk):
                                     "requirements.txt or package-lock.json",
                                     os.path.join(HERE, "vulnscan", "samples", "requirements.txt"), "file")
         self.action(card, "Scan dependencies", lambda: self.run(vulnscan.main, ["--", self.deps.get().strip()]))
+
+        card, self.recon_target = self.page(side, "ReconKit", "Recon report for systems you may test",
+                                            "Domain or IP", "")
+        self.action(card, "Run recon", lambda: self.run_recon([]))
+        self.action(card, "Recon + Nmap", lambda: self.run_recon(["--nmap"]))
 
         self.label(main, "Results", 11, "muted", "bg", bold=True).pack(anchor="w", padx=24)
         box = self.style(tk.Frame(main), bg="card")
@@ -186,6 +192,14 @@ class App(tk.Tk):
                 tag = "good"
             self.output.insert("end", line + "\n", tag)
         self.output.configure(state="disabled")
+
+    def run_recon(self, extra):
+        target = self.recon_target.get().strip()
+        if not target:
+            self.show("Enter a domain or IP first.")
+        elif messagebox.askyesno("Permission", f"Do you own {target} or have written permission to scan it?"):
+            self.run(reconkit.main, extra + ["--authorized", "--out",
+                     os.path.join(HERE, "reconkit", "reports"), "--", target])
 
     def folder_run(self, value, func, make_args):
         folder = value.get().strip()
