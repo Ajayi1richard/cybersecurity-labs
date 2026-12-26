@@ -1,0 +1,10 @@
+From: "Example Bank" <security@bank.example>
+Reply-To: help@mail-support.test
+To: you@example.org
+Subject: Urgent: your account is suspended
+Authentication-Results: mx.example.org; spf=fail; dkim=none; dmarc=fail
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<p>Verify your account immediately:
+<a href="http://192.0.2.10/login">www.bank.example</a></p>
